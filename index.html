@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Worker Activity Monitor</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f8;
+            text-align: center;
+            padding: 40px;
+            margin: 0;
+        }
+
+        .container {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            width: 900px;
+            max-width: 95%;
+            margin: auto;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+
+        button {
+            padding: 10px 20px;
+            margin-top: 10px;
+            border: none;
+            background: #007bff;
+            color: white;
+            cursor: pointer;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+
+        button:hover {
+            background: #0056b3;
+        }
+
+        #stats {
+            margin-top: 20px;
+            text-align: left;
+        }
+
+        .worker-card {
+            border-top: 1px solid #ddd;
+            padding: 12px 0;
+        }
+
+        #videoContainer {
+            margin-top: 25px;
+        }
+
+        video {
+            width: 100%;
+            max-width: 800px;
+            border-radius: 8px;
+            background: black;
+        }
+
+        #uploadStatus {
+            font-weight: bold;
+            margin-top: 15px;
+        }
+
+        .section-title {
+            margin-top: 25px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+    <h2>Upload Video</h2>
+
+    <input type="file" id="videoFile" accept="video/*">
+    <br>
+    <button onclick="uploadVideo()">Upload</button>
+
+    <p id="uploadStatus"></p>
+
+    <div id="videoContainer"></div>
+
+    <hr>
+
+    <h3 class="section-title">Worker Stats</h3>
+    <button onclick="getStats()">Fetch Stats</button>
+
+    <div id="stats"></div>
+</div>
+
+<script>
+const BASE_URL = "http://127.0.0.1:8000";
+let currentFile = "";
+
+// Upload video
+async function uploadVideo() {
+    const fileInput = document.getElementById("videoFile");
+    const status = document.getElementById("uploadStatus");
+    const videoDiv = document.getElementById("videoContainer");
+
+    if (!fileInput.files.length) {
+        status.innerText = "Please choose a video first.";
+        return;
+    }
+
+    const file = fileInput.files[0];
+    const formData = new FormData();
+    formData.append("file", file);
+
+    status.innerText = "Uploading and starting processing...";
+    videoDiv.innerHTML = "";
+    currentFile = "";
+
+    try {
+        const res = await fetch(`${BASE_URL}/upload-video/`, {
+            method: "POST",
+            body: formData
+        });
+
+        if (!res.ok) {
+            throw new Error(`Upload failed with status ${res.status}`);
+        }
+
+        const data = await res.json();
+        currentFile = data.filename;
+
+        if (!currentFile) {
+            throw new Error("Filename not returned from backend.");
+        }
+
+        trackProgress();
+    } catch (error) {
+        console.error("Upload error:", error);
+        status.innerText = "Upload failed. Check backend terminal.";
+    }
+}
+
+// Track processing progress
+function trackProgress() {
+    const status = document.getElementById("uploadStatus");
+
+    const interval = setInterval(async () => {
+        try {
+            const res = await fetch(`${BASE_URL}/video-status/${encodeURIComponent(currentFile)}`);
+
+            if (!res.ok) {
+                throw new Error(`Status request failed with ${res.status}`);
+            }
+
+            const data = await res.json();
+
+            if (data.status === "completed") {
+                clearInterval(interval);
+                status.innerText = "✅ Completed";
+                setTimeout(showVideo, 1000);
+                return;
+            }
+
+            const progress = typeof data.progress === "number" ? data.progress : 0;
+            status.innerText = `⏳ Processing: ${progress.toFixed(2)}%`;
+        } catch (error) {
+            console.error("Progress tracking error:", error);
+            clearInterval(interval);
+            status.innerText = "Error while checking processing status.";
+        }
+    }, 2000);
+}
+
+// Show processed video
+function showVideo() {
+    const videoDiv = document.getElementById("videoContainer");
+
+    const dotIndex = currentFile.lastIndexOf(".");
+    const nameWithoutExt =
+        dotIndex !== -1 ? currentFile.substring(0, dotIndex) : currentFile;
+
+    const processedFilename = `processed_${nameWithoutExt}.mp4`;
+    const videoURL = `${BASE_URL}/video/${encodeURIComponent(processedFilename)}`;
+
+    console.log("Processed video URL:", videoURL);
+
+    videoDiv.innerHTML = `
+        <h3 class="section-title">Processed Video</h3>
+        <video controls autoplay>
+            <source src="${videoURL}" type="video/mp4">
+            Your browser does not support video playback.
+        </video>
+    `;
+}
+
+// Fetch worker stats
+async function getStats() {
+    const statsDiv = document.getElementById("stats");
+
+    try {
+        const res = await fetch(`${BASE_URL}/dashboard/`);
+
+        if (!res.ok) {
+            throw new Error(`Dashboard request failed with status ${res.status}`);
+        }
+
+        const data = await res.json();
+
+        if (!data.length) {
+            statsDiv.innerHTML = "<p>No stats available yet.</p>";
+            return;
+        }
+
+        let html = "";
+
+        data.forEach(worker => {
+            html += `
+                <div class="worker-card">
+                    <strong>ID: ${worker.person_id}</strong><br>
+                    Active: ${(worker.active_seconds || 0).toFixed(2)} s<br>
+                    Idle: ${(worker.idle_seconds || 0).toFixed(2)} s
+                </div>
+            `;
+        });
+
+        statsDiv.innerHTML = html;
+    } catch (error) {
+        console.error("Stats error:", error);
+        statsDiv.innerHTML = "<p>Failed to fetch stats.</p>";
+    }
+}
+</script>
+
+</body>
+</html>
